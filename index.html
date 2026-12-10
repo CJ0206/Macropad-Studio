@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Macropad Studio</title>
+<style>
+  /* ---------- Theme: colours are variables so light/dark mode just swap them ---------- */
+  :root {
+    color-scheme: light dark;
+    --bg:#e5eae3; --panel:#f3f5f0; --ink:#1b2521; --mute:#62706a; --line:#c6cfc5;
+    --cap:#fcfdf9; --acc:#3647d9; --acc2:#e1e5ff; --led:#e39a0e; --bad:#b3261e; --ok:#1b7a4b;
+    --on-acc:#fff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#141917; --panel:#1e2522; --ink:#e4ebe6; --mute:#8d9b94; --line:#32403a;
+      --cap:#2a3430; --acc:#97a2ff; --acc2:#282d52; --led:#f2b23c; --bad:#ff8a80; --ok:#6fd6a0;
+      --on-acc:#10142e;
+    }
+  }
+
+  /* ---------- Base ---------- */
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:15px/1.45 Bahnschrift,"Segoe UI Variable","Segoe UI",system-ui,sans-serif; }
+  .wrap { max-width:1020px; margin:0 auto; padding:22px 18px 60px; }
+  h1 { font-size:26px; margin:0; font-weight:600; letter-spacing:-.01em; }
+  h1 small { display:block; font-size:13px; font-weight:400; color:var(--mute); letter-spacing:0; }
+  h2 { font-size:17px; margin:0 0 10px; font-weight:600; }
+  header { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center;
+           justify-content:space-between; margin-bottom:18px; }
+
+  /* ---------- Controls ---------- */
+  button, select, input { font:inherit; color:inherit; }
+  button { background:var(--panel); border:1px solid var(--line); border-radius:8px;
+           padding:7px 12px; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.pri, .chip.on { background:var(--acc); color:var(--on-acc); border-color:var(--acc); }
+  select, input[type=text], input[type=number] {
+    background:var(--cap); border:1px solid var(--line); border-radius:8px; padding:7px 9px; min-width:0; }
+  :focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  .pill { padding:5px 12px; border-radius:99px; background:var(--panel);
+          border:1px solid var(--line); font-size:13px; }
+  .pill.ok { color:var(--ok); border-color:var(--ok); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+  .hint { color:var(--mute); font-size:13px; margin:8px 0 0; }
+  .warn { border-left:4px solid var(--bad); padding:8px 12px; background:var(--cap);
+          border-radius:0 8px 8px 0; margin-bottom:16px; font-size:14px; }
+
+  /* ---------- Layout ---------- */
+  .cols { display:grid; grid-template-columns:minmax(290px,370px) 1fr; gap:20px; align-items:start; }
+  @media (max-width:780px) { .cols { grid-template-columns:1fr; } }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px; }
+  .box + .box { margin-top:16px; }
+  .tools { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+
+  /* ---------- The pad drawing ---------- */
+  .caps { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+  .cap { display:flex; flex-direction:column; justify-content:space-between; min-height:96px;
+         padding:10px; text-align:left; background:var(--cap); border:1px solid var(--line);
+         border-bottom-width:5px; border-radius:12px; }
+  .cap b { font-size:12px; font-weight:500; color:var(--mute); }
+  .cap span { font:600 13px/1.25 "Cascadia Mono",Consolas,monospace; word-break:break-word; }
+  .cap.sel { border-color:var(--acc); background:var(--acc2); }
+  .knob { display:flex; gap:14px; align-items:center; margin-top:16px; }
+  .dial { flex:none; width:92px; height:92px; border-radius:50%; border:1px solid var(--line); position:relative;
+          background:radial-gradient(circle,var(--cap) 0 52%,var(--line) 53% 58%,var(--cap) 59%); }
+  .dial::after { content:""; position:absolute; left:50%; top:9px; width:4px; height:16px;
+                 margin-left:-2px; border-radius:2px; background:var(--acc); }
+  .kb { flex:1; display:grid; gap:6px; }
+  .kb .cap { min-height:0; flex-direction:row; align-items:center; gap:8px;
+             padding:7px 10px; border-bottom-width:3px; }
+
+  /* ---------- Editor ---------- */
+  .seg { display:flex; gap:6px; margin-bottom:14px; flex-wrap:wrap; }
+  .step { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:10px;
+          background:var(--cap); border:1px solid var(--line); border-radius:10px; margin-bottom:8px; }
+  .step select { flex:1; min-width:130px; }
+  .chip { padding:3px 8px; font-size:12px; border-radius:6px; }
+  .leds { display:flex; flex-wrap:wrap; gap:6px; }
+  .leds button.on, .seg button.on { background:var(--led); border-color:var(--led); color:#1b1300; }
+  details { margin-top:16px; } summary { cursor:pointer; color:var(--mute); }
+  pre { margin:0; max-height:220px; overflow:auto; white-space:pre-wrap;
+        font:12px/1.5 "Cascadia Mono",Consolas,monospace; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>Macropad Studio
+      <small>3 keys + knob (USB 1189:8890). Runs in your browser, nothing to install.</small></h1>
+    <div class="row" style="margin:0">
+      <span class="pill" id="status">Not connected</span>
+      <button class="pri" id="connect">Connect pad</button>
+    </div>
+  </header>
+
+  <div id="warning"></div>
+
+  <div class="cols">
+    <div>
+      <section class="box">
+        <h2>Your pad</h2>
+        <div class="caps" id="caps"></div>
+        <div class="knob"><div class="dial" aria-hidden="true"></div><div class="kb" id="knobBtns"></div></div>
+      </section>
+
+      <section class="box">
+        <h2>Light</h2>
+        <div class="leds" id="leds"></div>
+        <div class="row"><button class="pri" id="writeLight">Write light to pad</button></div>
+        <p class="hint">Three modes are available: off, light a key while it is pressed, and a fast glow
+          across the keys. The lights only work while the pad is connected over USB. Colour can't be changed.</p>
+      </section>
+    </div>
+
+    <section class="box"><div id="editor"></div></section>
+  </div>
+
+  <div class="tools">
+    <button class="pri" id="writeAll">Write everything to pad</button>
+    <button id="exportBtn">Save setup to file</button>
+    <button id="importBtn">Load setup from file</button>
+    <input type="file" id="fileIn" accept=".json" hidden>
+  </div>
+
+  <details><summary>Connection log</summary><pre id="log"></pre></details>
+</div>
+
+<script>
+'use strict';
+
+/* =====================================================================
+   Small helpers
+   ===================================================================== */
+const $ = (sel, root = document) => root.querySelector(sel);
+const hex = n => '0x' + n.toString(16).toUpperCase();
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function log(msg) {
+  const el = $('#log');
+  el.textContent += msg + '\n';
+  el.scrollTop = el.scrollHeight;
+}
+
+// Show a message in the status pill (ok = green).
+function setStatus(msg, ok) {
+  const pill = $('#status');
+  pill.textContent = msg;
+  pill.className = 'pill' + (ok ? ' ok' : '');
+}
+
+/* =====================================================================
+   Key list. Values are standard USB HID usage IDs.
+   A usage with SHIFT_FLAG added means "press this key with Shift held",
+   which lets symbols such as + or ! be chosen as their own entries.
+   ===================================================================== */
+const SHIFT_FLAG = 256;
+const KEYS = [];   // each entry: { u: usage, l: label, c: KeyboardEvent.code, g: group }
+const addKey = (u, l, c, g) => KEYS.push({ u, l, c, g });
+
+for (let i = 0; i < 26; i++) {
+  const letter = String.fromCharCode(65 + i);
+  addKey(4 + i, letter, 'Key' + letter, 'Letters');
+}
+'1234567890'.split('').forEach((d, i) => addKey(30 + i, d, 'Digit' + d, 'Digits'));
+'!@#$%^&*()'.split('').forEach((s, i) => addKey((30 + i) | SHIFT_FLAG, s, '', 'Digits'));
+
+// Labels like "= +" hold two characters on one physical key: split them into two entries.
+[[40,'Enter','Enter'], [41,'Esc','Escape'], [42,'Backspace','Backspace'], [43,'Tab','Tab'],
+ [44,'Space','Space'], [45,'- _','Minus'], [46,'= +','Equal'], [47,'[ {','BracketLeft'],
+ [48,'] }','BracketRight'], [49,'\\ |','Backslash'], [51,'; :','Semicolon'], [52,"' \"",'Quote'],
+ [53,'` ~','Backquote'], [54,', <','Comma'], [55,'. >','Period'], [56,'/ ?','Slash'],
+ [57,'Caps Lock','CapsLock'], [101,'Menu key','ContextMenu']
+].forEach(([usage, label, code]) => {
+  const pair = /^(\S) (\S)$/.exec(label);
+  if (pair) {
+    addKey(usage, pair[1], code, 'Typing');
+    addKey(usage | SHIFT_FLAG, pair[2], '', 'Typing');
+  } else {
+    addKey(usage, label, code, 'Typing');
+  }
+});
+
+for (let n = 1; n <= 12; n++) addKey(57 + n, 'F' + n, 'F' + n, 'F1 to F12');
+for (let n = 13; n <= 24; n++) addKey(91 + n, 'F' + n, 'F' + n, 'F13 to F24');
+
+[[70,'Print Screen','PrintScreen'], [71,'Scroll Lock','ScrollLock'], [72,'Pause','Pause'],
+ [73,'Insert','Insert'], [74,'Home','Home'], [75,'Page Up','PageUp'], [76,'Delete','Delete'],
+ [77,'End','End'], [78,'Page Down','PageDown'], [79,'Right','ArrowRight'], [80,'Left','ArrowLeft'],
+ [81,'Down','ArrowDown'], [82,'Up','ArrowUp']
+].forEach(([u, l, c]) => addKey(u, l, c, 'Navigation'));
+
+[[83,'Num Lock','NumLock'], [84,'Num /','NumpadDivide'], [85,'Num *','NumpadMultiply'],
+ [86,'Num -','NumpadSubtract'], [87,'Num +','NumpadAdd'], [88,'Num Enter','NumpadEnter'],
+ [99,'Num .','NumpadDecimal'], [103,'Num =','NumpadEqual']
+].forEach(([u, l, c]) => addKey(u, l, c, 'Keypad'));
+for (let n = 1; n <= 9; n++) addKey(88 + n, 'Num ' + n, 'Numpad' + n, 'Keypad');
+addKey(98, 'Num 0', 'Numpad0', 'Keypad');
+
+['Execute','Help','Menu','Select','Stop','Again','Undo','Cut','Copy','Paste','Find']
+  .forEach((name, i) => addKey(116 + i, name, '', 'Other'));
+
+// Lookup tables built from the list above.
+const LABEL_OF = {};      // usage -> label
+const USAGE_OF_CODE = {}; // KeyboardEvent.code -> usage (used by the Record button)
+KEYS.forEach(k => { LABEL_OF[k.u] = k.l; if (k.c) USAGE_OF_CODE[k.c] = k.u; });
+
+// Character -> step, used by "Type this text". Capital letters add Shift.
+const CHAR_TO_STEP = { ' ': {m:0, c:44}, '\n': {m:0, c:40}, '\t': {m:0, c:43} };
+KEYS.forEach(k => {
+  if (k.l.length !== 1) return;
+  if (k.g === 'Letters') {
+    CHAR_TO_STEP[k.l] = { m: 2, c: k.u };                     // "A" = Shift + a
+    CHAR_TO_STEP[k.l.toLowerCase()] = { m: 0, c: k.u };
+  } else {
+    CHAR_TO_STEP[k.l] = { m: 0, c: k.u };
+  }
+});
+
+const keyLabel = usage => usage ? (LABEL_OF[usage] || hex(usage)) : '';
+
+// <option> list for the key drop-downs, grouped by category.
+const KEY_OPTIONS = '<option value="0">(nothing)</option>' +
+  [...new Set(KEYS.map(k => k.g))].map(group =>
+    `<optgroup label="${group}">` +
+    KEYS.filter(k => k.g === group).map(k => `<option value="${k.u}">${k.l}</option>`).join('') +
+    '</optgroup>').join('') +
+  '<option value="custom">Custom code (hex)...</option>';
+
+// A step is "custom" when the user chose a raw code, or its code isn't in the list above.
+const isCustomStep = step => !!step.custom || (step.c && !LABEL_OF[step.c]);
+
+/* =====================================================================
+   Other action tables
+   ===================================================================== */
+// Modifier keys: [label, bit]. The bits are the standard HID modifier byte.
+const MODIFIERS = [['Ctrl',1], ['Shift',2], ['Alt',4], ['Win',8],
+                   ['R-Ctrl',16], ['R-Shift',32], ['R-Alt',64], ['R-Win',128]];
+
+// Media actions. v0/v2 are older report styles; v3 is the standard 16-bit consumer usage code.
+const MEDIA = {
+  play: { label:'Play / Pause',   v0:[0x40,0], v2:[0,4],    v3:0xCD },
+  next: { label:'Next track',     v0:[0,1],    v2:[0,0x0A], v3:0xB5 },
+  prev: { label:'Previous track', v0:[0x80,0], v2:[0,0x0B], v3:0xB6 },
+  mute: { label:'Mute',           v0:[4,0],    v2:[0,1],    v3:0xE2 },
+  vup:  { label:'Volume up',      v0:[2,0],    v2:[0x40,0], v3:0xE9 },
+  vdn:  { label:'Volume down',    v0:[1,0],    v2:[0x80,0], v3:0xEA },
+};
+
+// Mouse actions: button bitmask and wheel value (255 = -1, i.e. wheel down).
+const MOUSE = {
+  left:  { label:'Left click',   buttons:1, wheel:0 },
+  mid:   { label:'Middle click', buttons:4, wheel:0 },
+  right: { label:'Right click',  buttons:2, wheel:0 },
+  up:    { label:'Wheel up',     buttons:0, wheel:1 },
+  dn:    { label:'Wheel down',   buttons:0, wheel:255 },
+};
+
+// The six programmable controls. "n" is the number the pad uses to address each one.
+const CONTROLS = [
+  { id:'k1', n:1,  title:'Key 1' },      { id:'k2', n:2,  title:'Key 2' },
+  { id:'k3', n:3,  title:'Key 3' },      { id:'kl', n:13, title:'Knob left' },
+  { id:'kp', n:14, title:'Knob press' }, { id:'kr', n:15, title:'Knob right' },
+];
+
+const LIGHT_MODES = ['Off', 'Lights on press', 'Fast glow'];
+const MAX_STEPS = 5;   // hard limit: the pad holds at most 5 steps per control
+
+/* =====================================================================
+   State. "actions" holds what each control should do. The pad cannot be
+   read back, so this copy (kept in the browser) is the source of truth.
+   ===================================================================== */
+const keyAction = (m, c) => ({ t:'key', steps:[{ m, c }] });   // m = modifier bits, c = key usage
+
+let state = {
+  selected: 'k1',
+  light: 1,
+  actions: {
+    k1: keyAction(1, 6),          // Ctrl+C
+    k2: keyAction(1, 25),         // Ctrl+V
+    k3: keyAction(0, 104),        // F13
+    kl: { t:'media', k:'vdn' },
+    kp: { t:'media', k:'mute' },
+    kr: { t:'media', k:'vup' },
+  },
+};
+let device = null;     // set on connect: { hid, reportId, size }
+let recording = null;  // the step currently waiting for a key press from "Record"
+
+// Trim any key action to MAX_STEPS (older saved setups may hold more than the pad can store).
+function clampSteps(actions) {
+  for (const id of Object.keys(actions)) {
+    if (actions[id].t === 'key') actions[id].steps = actions[id].steps.slice(0, MAX_STEPS);
+  }
+  return actions;
+}
+
+// Restore the last saved setup, if any (private to this browser).
+try {
+  const saved = JSON.parse(localStorage.getItem('macropad-studio'));
+  if (saved && saved.actions) {
+    state.actions = clampSteps(saved.actions);
+    state.light = saved.light ?? state.light;
+  }
+} catch (e) { /* no saved setup, or storage unavailable: keep defaults */ }
+
+function saveLocal() {
+  try {
+    localStorage.setItem('macropad-studio',
+      JSON.stringify({ actions:state.actions, light:state.light }));
+  } catch (e) { /* storage unavailable: setup just won't persist */ }
+}
+
+/* =====================================================================
+   Text shown on the pad drawing
+   ===================================================================== */
+function describeStep(step) {
+  const mods = MODIFIERS.filter(([, bit]) => step.m & bit).map(([name]) => name);
+  return [...mods, keyLabel(step.c)].filter(Boolean).join('+');
+}
+
+function describeAction(a) {
+  if (a.t === 'key') {
+    const parts = a.steps.map(s => describeStep(s) || '(pause)');
+    return parts.every(p => p === '(pause)') ? 'Nothing' : parts.join(', ');
+  }
+  if (a.t === 'media') return a.custom ? 'Consumer ' + hex(a.custom) : MEDIA[a.k].label;
+  const mods = MODIFIERS.filter(([, bit]) => a.m & bit).map(([name]) => name);
+  return [...mods, MOUSE[a.b].label].join('+');
+}
+
+/* =====================================================================
+   Protocol: how an action is turned into packets for the pad.
+   Every packet is 64 bytes. Layout of a key/media/mouse packet:
+     [0] control number   [1] action type (+ layer in the high nibble)
+   followed by type-specific bytes. After the data, a "save" packet
+   (0xAA 0xAA) tells the pad to store it in its own memory.
+   ===================================================================== */
+function packet(bytes) {
+  const p = new Uint8Array(64);
+  bytes.forEach((v, i) => { p[i] = v; });
+  return p;
+}
+
+// reportId: 0 = pad uses plain reports; 2 or 3 = pad requires a layer-select first.
+function buildPackets(controlNumber, action, reportId) {
+  const LAYER = 1;
+  const type = t => t | (reportId ? LAYER << 4 : 0);   // action type 1=keys 2=media 3=mouse
+  const out = [];
+
+  if (reportId) out.push(packet([0xA1, LAYER]));        // select layer 1
+
+  if (action.t === 'key') {
+    const steps = action.steps.length ? action.steps : [{ m:0, c:0 }];
+    // Packet 0 announces the sequence (count + first modifier); packets 1..n carry each step.
+    for (let i = 0; i <= steps.length; i++) {
+      const s = steps[i ? i - 1 : 0];
+      const modifiers = s.m | (s.c & SHIFT_FLAG ? 2 : 0);   // symbol entries add Shift
+      const usage = s.c & 255;
+      out.push(packet([controlNumber, type(1), steps.length, i, modifiers, i ? usage : 0]));
+    }
+  } else if (action.t === 'media') {
+    let b1, b2;
+    if (reportId === 3) {                                // 16-bit consumer usage, little-endian
+      const usage = action.custom || MEDIA[action.k].v3;
+      b1 = usage & 255; b2 = usage >> 8;
+    } else {
+      [b1, b2] = MEDIA[action.k][reportId === 2 ? 'v2' : 'v0'];
+    }
+    out.push(packet([controlNumber, type(2), b1, b2]));
+  } else {
+    const m = MOUSE[action.b];
+    // bytes: buttons, 0, 0, wheel, held modifiers
+    out.push(packet([controlNumber, type(3), m.buttons, 0, 0, m.wheel, action.m || 0]));
+  }
+
+  out.push(packet([0xAA, 0xAA]));                        // save to pad memory
+  return out;
+}
+
+// Light packet: 0xB0 = light command, byte 1 = 8 (+ layer nibble), byte 2 = mode.
+function buildLightPackets(mode, reportId) {
+  const out = [];
+  if (reportId) out.push(packet([0xA1, 1]));
+  out.push(packet([0xB0, (reportId ? 16 : 0) | 8, mode]));
+  out.push(packet([0xAA, 0xA1]));                        // save light setting
+  return out;
+}
+
+// Send packets one after another, pausing briefly so the pad can keep up.
+async function transmit(packets) {
+  if (!device) throw new Error('Connect the pad first.');
+  for (const p of packets) {
+    const data = new Uint8Array(device.size);
+    data.set(p.subarray(0, device.size));
+    await device.hid.sendReport(device.reportId, data);
+    log('> report ' + device.reportId + ': ' +
+        [...data.slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join(' '));
+    await sleep(p[0] === 0xAA ? 200 : 15);               // saving takes longer
+  }
+}
+
+// Run an async action, reporting success/failure in the status pill.
+async function run(action, successMsg) {
+  try { await action(); setStatus(successMsg, true); }
+  catch (e) { setStatus(e.message, false); log('! ' + e.message); }
+}
+
+const writeControl = id => {
+  const c = CONTROLS.find(x => x.id === id);
+  return transmit(buildPackets(c.n, state.actions[id], device && device.reportId));
+};
+const writeLight = () => transmit(buildLightPackets(state.light, device && device.reportId));
+
+/* =====================================================================
+   Connecting to the pad (WebHID)
+   ===================================================================== */
+async function connect() {
+  $('#warning').innerHTML = '';
+  if (!navigator.hid) {
+    $('#warning').innerHTML = '<div class="warn">This browser has no WebHID. Open this file in Chrome or Edge.</div>';
+    return;
+  }
+
+  // Ask the user to pick the pad. Chrome lists each USB interface separately.
+  let granted = [];
+  try {
+    granted = await navigator.hid.requestDevice({ filters:[{ vendorId:0x1189, productId:0x8890 }] });
+  } catch (e) {
+    log('! ' + e.message);
+    $('#warning').innerHTML = '<div class="warn">Chrome refused the request: ' + e.message +
+      '. If this page is embedded or hosted, save it and open the file directly.</div>';
+    return;
+  }
+  // Include interfaces the user granted earlier.
+  for (const d of await navigator.hid.getDevices()) {
+    if (d.vendorId === 0x1189 && d.productId === 0x8890 && !granted.includes(d)) granted.push(d);
+  }
+
+  // Find the interface that accepts output reports: that is the configuration channel.
+  let found = null;
+  for (const d of granted) {
+    try { if (!d.opened) await d.open(); }
+    catch (e) { log('! open failed: ' + e.message); continue; }
+    d.collections.forEach((c, i) => {
+      const outs = c.outputReports.map(r => r.reportId);
+      log(`interface ${granted.indexOf(d)} collection ${i}: usage page ${hex(c.usagePage)} usage ${c.usage}` +
+          ` out[${outs}] in[${c.inputReports.map(r => r.reportId)}] feature[${c.featureReports.map(r => r.reportId)}]`);
+      if (!found && outs.length) found = { hid:d, collection:c };
+    });
+  }
+
+  if (!found) {
+    $('#warning').innerHTML = '<div class="warn"><b>No writable interface was exposed.</b> In the Chrome ' +
+      'chooser, select every entry for the pad (Ctrl-click) before pressing Connect. If it still fails, ' +
+      'open "Connection log" below and send it to Claude.</div>';
+    setStatus('Not connected', false);
+    return;
+  }
+
+  // Work out which report ID the pad expects (0 = none) and how big its reports are.
+  const outputs = found.collection.outputReports;
+  const ids = outputs.map(r => r.reportId);
+  const reportId = ids.includes(0) ? 0 : ids.includes(2) ? 2 : ids.includes(3) ? 3 : ids[0];
+  const report = outputs.find(r => r.reportId === reportId);
+  const bits = (report.items || []).reduce((sum, it) => sum + it.reportSize * it.reportCount, 0);
+  const size = Math.ceil(bits / 8) || 64;
+
+  device = { hid:found.hid, reportId, size };
+  log(`using output report id ${reportId}, ${size} bytes`);
+  setStatus('Connected (report ' + reportId + ')', true);
+  drawAll();
+}
+
+if (navigator.hid) {
+  navigator.hid.addEventListener('disconnect', e => {
+    if (device && e.device === device.hid) { device = null; setStatus('Disconnected', false); drawAll(); }
+  });
+}
+
+/* =====================================================================
+   Drawing the page
+   ===================================================================== */
+function controlButton(c) {
+  const sel = state.selected === c.id ? 'sel' : '';
+  return `<button class="cap ${sel}" data-id="${c.id}"><b>${c.title}</b><span>${describeAction(state.actions[c.id])}</span></button>`;
+}
+
+function drawPad() {
+  $('#caps').innerHTML = CONTROLS.slice(0, 3).map(controlButton).join('');
+  $('#knobBtns').innerHTML = CONTROLS.slice(3).map(controlButton).join('');
+}
+
+// One editable row of a macro: modifier chips, key list, Record and Remove buttons.
+function stepRowHtml(step, index) {
+  const chips = MODIFIERS.map(([name, bit]) =>
+    `<button class="chip ${step.m & bit ? 'on' : ''}" data-m="${bit}">${name}</button>`).join('');
+  // Custom steps get a small box for a raw HID usage code (hex, 01 to FF).
+  const customBox = isCustomStep(step)
+    ? `<input type="text" data-custom size="6" placeholder="hex, e.g. 7F" value="${step.c ? step.c.toString(16).toUpperCase() : ''}">`
+    : '';
+  return `<div class="step" data-i="${index}">${chips}<select data-key>${KEY_OPTIONS}</select>${customBox}` +
+         `<button data-record title="Press a key on your keyboard to fill this step">Record</button>` +
+         `<button data-remove>Remove</button></div>`;
+}
+
+function drawEditor() {
+  const control = CONTROLS.find(c => c.id === state.selected);
+  const a = state.actions[control.id];
+  const atLimit = a.t === 'key' && a.steps.length >= MAX_STEPS;
+  const editor = $('#editor');
+
+  // Tabs for choosing the action type.
+  let html = `<h2>${control.title}</h2><div class="seg">` +
+    [['key','Keys and macro'], ['media','Media'], ['mouse','Mouse']].map(([t, label]) =>
+      `<button data-type="${t}" class="${a.t === t ? 'on' : ''}">${label}</button>`).join('') + '</div>';
+
+  if (a.t === 'key') {
+    html += a.steps.map(stepRowHtml).join('');
+    html += `<div class="row"><button data-add ${atLimit ? 'disabled' : ''}>Add step</button>
+             <button data-pause ${atLimit ? 'disabled' : ''}>Add pause</button></div>
+             <div class="row"><input type="text" id="textIn" size="26" placeholder="Text to type when pressed">
+             <button data-text>Type this text</button></div>
+             <p class="hint">Each step types one character or key. The pad can hold a maximum of 5 steps per
+             control, so typed text is limited to 5 characters. A pause is a blank step; this pad has no
+             delay setting, so its length can't be changed.</p>`;
+  } else if (a.t === 'media') {
+    html += `<div class="row"><select data-media>` +
+      Object.entries(MEDIA).map(([k, v]) =>
+        `<option value="${k}" ${a.k === k && !a.custom ? 'selected' : ''}>${v.label}</option>`).join('') +
+      `</select></div>
+      <div class="row"><label>Custom consumer code (hex)
+      <input type="text" id="customCode" size="8" value="${a.custom ? a.custom.toString(16) : ''}"
+      ${device && device.reportId !== 3 ? 'disabled' : ''}></label></div>
+      <p class="hint">Custom codes are untested. Examples: 192 calculator, 18A mail, 223 browser home.
+      Leave blank to use the list.</p>`;
+  } else {
+    html += `<div class="row"><select data-mouse>` +
+      Object.entries(MOUSE).map(([k, v]) =>
+        `<option value="${k}" ${a.b === k ? 'selected' : ''}>${v.label}</option>`).join('') +
+      `</select></div>
+      <div class="row" data-mouse-mods><span class="hint" style="margin:0">Hold while it acts:</span>` +
+      MODIFIERS.slice(0, 4).map(([name, bit]) =>
+        `<button class="chip ${a.m & bit ? 'on' : ''}" data-m="${bit}">${name}</button>`).join('') +
+      `</div><p class="hint">Ctrl + wheel zooms, Shift + wheel scrolls sideways.</p>`;
+  }
+
+  html += `<div class="row"><button class="pri" data-send>Write ${control.title} to pad</button></div>`;
+  editor.innerHTML = html;
+
+  // Select boxes can't be pre-selected from the HTML string above, so set them here.
+  if (a.t === 'key') {
+    editor.querySelectorAll('.step').forEach(row => {
+      const step = a.steps[row.dataset.i];
+      const select = row.querySelector('select');
+      select.value = isCustomStep(step) ? 'custom' : step.c;
+    });
+  }
+}
+
+function drawLight() {
+  $('#leds').innerHTML = LIGHT_MODES.map((name, mode) =>
+    `<button data-light="${mode}" class="${state.light === mode ? 'on' : ''}">${name}</button>`).join('');
+}
+
+function drawAll() { drawPad(); drawEditor(); drawLight(); }
+
+/* =====================================================================
+   Events
+   ===================================================================== */
+$('#connect').onclick = connect;
+
+// Click a control on the pad drawing to edit it.
+function selectControl(e) {
+  const btn = e.target.closest('[data-id]');
+  if (btn) { state.selected = btn.dataset.id; drawAll(); }
+}
+$('#caps').onclick = selectControl;
+$('#knobBtns').onclick = selectControl;
+
+// Clicks inside the editor (tabs, chips, add/remove, text, write).
+$('#editor').onclick = e => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const a = state.actions[state.selected];
+  const row = btn.closest('[data-i]');
+
+  if (btn.dataset.type) {                                  // switch action type
+    const t = btn.dataset.type;
+    state.actions[state.selected] =
+      t === 'key' ? keyAction(0, 0) : t === 'media' ? { t:'media', k:'play' } : { t:'mouse', b:'left', m:0 };
+  } else if (btn.classList.contains('chip')) {             // toggle a modifier
+    const bit = +btn.dataset.m;
+    if (row) a.steps[row.dataset.i].m ^= bit; else a.m ^= bit;
+  } else if ('add' in btn.dataset) {
+    a.steps.push({ m:0, c:0 });
+  } else if ('pause' in btn.dataset) {
+    a.steps.push({ m:0, c:0 });                            // a blank step acts as a pause
+  } else if ('remove' in btn.dataset) {
+    a.steps.splice(+row.dataset.i, 1);
+    if (!a.steps.length) a.steps.push({ m:0, c:0 });
+  } else if ('record' in btn.dataset) {
+    recording = a.steps[row.dataset.i];                    // next key press on the keyboard fills it
+    btn.textContent = 'Press a key...';
+    return;
+  } else if ('text' in btn.dataset) {
+    fillStepsFromText(a, $('#textIn').value);
+  } else if ('send' in btn.dataset) {
+    run(() => writeControl(state.selected), 'Written to pad');
+    return;
+  } else {
+    return;
+  }
+  saveLocal();
+  drawAll();
+};
+
+// Turn typed text into steps (one per character), limited to MAX_STEPS.
+function fillStepsFromText(action, text) {
+  const steps = [];
+  let skipped = 0;
+  for (const ch of text) {
+    const step = CHAR_TO_STEP[ch];
+    if (step) steps.push({ m:step.m, c:step.c }); else skipped++;
+  }
+  if (steps.length) action.steps = steps.slice(0, MAX_STEPS);
+
+  if (steps.length > MAX_STEPS) {
+    setStatus(`Only the first ${MAX_STEPS} of ${steps.length} characters fit`, false);
+  } else if (skipped) {
+    setStatus(`${skipped} character(s) have no key and were skipped`, false);
+  } else {
+    setStatus(`Filled ${steps.length} step(s)`, true);
+  }
+}
+
+// Changes to the select boxes and inputs in the editor.
+$('#editor').onchange = e => {
+  const a = state.actions[state.selected];
+  const t = e.target;
+
+  if ('key' in t.dataset) {
+    const step = a.steps[t.closest('[data-i]').dataset.i];
+    if (t.value === 'custom') step.custom = true;          // reveal the hex box
+    else { delete step.custom; step.c = +t.value; }
+    saveLocal(); drawAll(); return;                        // redraw so the hex box appears/disappears
+  } else if ('custom' in t.dataset) {
+    const step = a.steps[t.closest('[data-i]').dataset.i];
+    const code = parseInt(t.value, 16);                    // accepts "7F" or "0x7F"
+    step.c = code > 0 && code < 256 ? code : 0;
+    step.custom = true;
+  } else if ('media' in t.dataset) {
+    a.k = t.value; delete a.custom;
+  } else if ('mouse' in t.dataset) {
+    a.b = t.value;
+  } else if (t.id === 'customCode') {
+    const code = parseInt(t.value, 16);
+    if (code > 0 && code < 65536) a.custom = code; else delete a.custom;
+  }
+  saveLocal();
+  drawPad();
+};
+
+// "Record": capture the next real key press and use it for the waiting step.
+addEventListener('keydown', e => {
+  if (!recording || /^(Control|Shift|Alt|Meta)/.test(e.code)) return;   // wait for a non-modifier key
+  e.preventDefault();
+  const usage = USAGE_OF_CODE[e.code];
+  if (usage) {
+    recording.c = usage;
+    delete recording.custom;
+    recording.m = (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+  } else {
+    setStatus('No HID code for ' + e.code, false);
+  }
+  recording = null;
+  saveLocal();
+  drawAll();
+}, true);
+
+// Light mode buttons apply immediately.
+$('#leds').onclick = e => {
+  const btn = e.target.closest('[data-light]');
+  if (!btn) return;
+  state.light = +btn.dataset.light;
+  saveLocal(); drawLight();
+  run(writeLight, 'Light sent');
+};
+
+// Re-send the selected light mode to the pad on demand.
+$('#writeLight').onclick = () => run(writeLight, 'Light sent');
+
+$('#writeAll').onclick = () => run(async () => {
+  for (const c of CONTROLS) await writeControl(c.id);
+  await writeLight();
+}, 'Everything written');
+
+// Save / load the whole setup as a file so it can be backed up or moved to another computer.
+$('#exportBtn').onclick = () => {
+  const blob = new Blob([JSON.stringify({ v:1, actions:state.actions, light:state.light }, null, 1)],
+                        { type:'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = 'macropad-setup.json'; link.click();
+  URL.revokeObjectURL(url);
+};
+$('#importBtn').onclick = () => $('#fileIn').click();
+$('#fileIn').onchange = async e => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    if (!data.actions) throw new Error('not a setup file');
+    state.actions = data.actions;
+    state.light = data.light ?? state.light;
+    state.actions = clampSteps(state.actions);
+    saveLocal(); drawAll(); setStatus('Setup loaded', true);
+  } catch (err) { setStatus('That file is not a setup file', false); }
+};
+
+drawAll();
+</script>
+</body>
+</html>
