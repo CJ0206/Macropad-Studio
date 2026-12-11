@@ -31,6 +31,8 @@
   header { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center;
            justify-content:space-between; margin-bottom:18px; }
 
+  [hidden] { display:none !important; }
+
   /* ---------- Controls ---------- */
   button, select, input { font:inherit; color:inherit; }
   button { background:var(--panel); border:1px solid var(--line); border-radius:8px;
@@ -91,8 +93,9 @@
 
   <header>
     <h1>Macropad Studio
-      <small>3 keys + knob (USB 1189:8890). Runs in your browser, nothing to install.</small></h1>
+      <small>For USB macropads (vendor 1189). Runs in your browser, nothing to install.</small></h1>
     <div class="row" style="margin:0">
+      <select id="model" aria-label="Pad model"></select>
       <span class="pill" id="status">Not connected</span>
       <button class="pri" id="connect">Connect pad</button>
     </div>
@@ -104,16 +107,17 @@
     <div>
       <section class="box">
         <h2>Your pad</h2>
+        <div class="seg" id="layers" hidden></div>
         <div class="caps" id="caps"></div>
-        <div class="knob"><div class="dial" aria-hidden="true"></div><div class="kb" id="knobBtns"></div></div>
+        <div id="knobs"></div>
       </section>
 
       <section class="box">
         <h2>Light</h2>
         <div class="leds" id="leds"></div>
+        <div class="row" id="colourRow" hidden><label>Colour <select id="colour"></select></label></div>
         <div class="row"><button class="pri" id="writeLight">Write light to pad</button></div>
-        <p class="hint">Three modes are available: off, light a key while it is pressed, and a fast glow
-          across the keys. The lights only work while the pad is connected over USB. Colour can't be changed.</p>
+        <p class="hint" id="lightHint"></p>
       </section>
     </div>
 
@@ -260,58 +264,126 @@ const MOUSE = {
   dn:    { label:'Wheel down',   buttons:0, wheel:255 },
 };
 
-// The six programmable controls. "n" is the number the pad uses to address each one.
-const CONTROLS = [
-  { id:'k1', n:1,  title:'Key 1' },      { id:'k2', n:2,  title:'Key 2' },
-  { id:'k3', n:3,  title:'Key 3' },      { id:'kl', n:13, title:'Knob left' },
-  { id:'kp', n:14, title:'Knob press' }, { id:'kr', n:15, title:'Knob right' },
-];
+/* =====================================================================
+   Supported models. To support another pad that speaks one of the two
+   protocols, add an entry here (see docs/PROTOCOL.md).
+     protocol : 'legacy' (small older pads) or 'extended' (newer pads)
+     cols     : how many keys per row in the drawing
+     tested   : true only for models verified on real hardware
+   ===================================================================== */
+const VENDOR_ID = 0x1189;
+const EXTENDED = { protocol:'extended', layers:3, maxSteps:18, delay:true, colour:true, lightModes:6, tested:false };
+const PROFILES = {
+  0x8890: { name:'3 keys + 1 knob', protocol:'legacy', keys:3, knobs:1, cols:3, layers:1,
+            maxSteps:5, delay:false, colour:false, lightModes:3, tested:true },
+  0x8840: { ...EXTENDED, name:'Mini typewriter (6 keys, 2 knobs)', keys:6,  knobs:2, cols:3 },
+  0x8830: { ...EXTENDED, name:'9 keys + 2 knobs',                  keys:9,  knobs:2, cols:3 },
+  0x8831: { ...EXTENDED, name:'6 keys + 2 knobs',                  keys:6,  knobs:2, cols:3 },
+  0x8832: { ...EXTENDED, name:'12 keys + 3 knobs',                 keys:12, knobs:3, cols:4 },
+};
 
-const LIGHT_MODES = ['Off', 'Lights on press', 'Fast glow'];
-const MAX_STEPS = 5;   // hard limit: the pad holds at most 5 steps per control
+// Build the list of controls for a model. "n" is the number the pad uses to address each one:
+// keys are 1..12, and each knob uses three numbers (left, press, right) starting at 13.
+function controlsFor(p) {
+  const list = [];
+  for (let i = 1; i <= p.keys; i++) list.push({ id:'b' + i, n:i, title:'Key ' + i });
+  for (let k = 1; k <= p.knobs; k++) {
+    const base = 13 + (k - 1) * 3;
+    const name = p.knobs > 1 ? 'Knob ' + k : 'Knob';
+    list.push({ id:`k${k}l`, n:base,     title:name + ' left' },
+              { id:`k${k}p`, n:base + 1, title:name + ' press' },
+              { id:`k${k}r`, n:base + 2, title:name + ' right' });
+  }
+  return list;
+}
+
+const LIGHT_NAMES = ['Off', 'Lights on press', 'Fast glow'];   // modes 0 to 2; higher modes vary by model
+const LIGHT_COLOURS = [['Default',0], ['Red',16], ['Orange',32], ['Yellow',48],
+                       ['Green',64], ['Cyan',80], ['Blue',96], ['Purple',112]];
 
 /* =====================================================================
-   State. "actions" holds what each control should do. The pad cannot be
-   read back, so this copy (kept in the browser) is the source of truth.
+   State. Each model has its own setup: for every layer, what each control
+   should do, plus the light setting. The pad cannot be read back, so this
+   copy (kept in the browser) is the source of truth.
    ===================================================================== */
 const keyAction = (m, c) => ({ t:'key', steps:[{ m, c }] });   // m = modifier bits, c = key usage
 
-let state = {
-  selected: 'k1',
-  light: 1,
-  actions: {
-    k1: keyAction(1, 6),          // Ctrl+C
-    k2: keyAction(1, 25),         // Ctrl+V
-    k3: keyAction(0, 104),        // F13
-    kl: { t:'media', k:'vdn' },
-    kp: { t:'media', k:'mute' },
-    kr: { t:'media', k:'vup' },
-  },
-};
+let PROFILE = PROFILES[0x8890];          // the model currently being edited
+let CONTROLS = controlsFor(PROFILE);
+
+// Starting action for a control: first three keys get examples, knob 1 gets media keys.
+function defaultAction(id) {
+  const starter = { b1:keyAction(1, 6), b2:keyAction(1, 25), b3:keyAction(0, 104),    // Ctrl+C, Ctrl+V, F13
+                    k1l:{ t:'media', k:'vdn' }, k1p:{ t:'media', k:'mute' }, k1r:{ t:'media', k:'vup' } };
+  return starter[id] || keyAction(0, 0);
+}
+
+function newSetup(p) {
+  const layers = {};
+  for (let l = 1; l <= p.layers; l++) {
+    layers[l] = {};
+    controlsFor(p).forEach(c => { layers[l][c.id] = defaultAction(c.id); });
+  }
+  return { layers, light:{ mode:1, color:0 } };
+}
+
+// Trim key actions to what the model can store (older saved setups may hold more).
+function clampSetup(setup, p) {
+  for (const layer of Object.values(setup.layers)) {
+    for (const a of Object.values(layer)) if (a.t === 'key') a.steps = a.steps.slice(0, p.maxSteps);
+  }
+  return setup;
+}
+
+let state = { pid:0x8890, layer:1, selected:'b1', setups:{ 0x8890:newSetup(PROFILE) } };
+
+// Shortcuts so the rest of the code can say state.actions / state.light / state.color
+// for "the current model, current layer".
+Object.defineProperties(state, {
+  setup:   { get() { return this.setups[this.pid]; } },
+  actions: { get() { return this.setup.layers[this.layer]; }, set(v) { this.setup.layers[this.layer] = v; } },
+  light:   { get() { return this.setup.light.mode; },  set(v) { this.setup.light.mode = v; } },
+  color:   { get() { return this.setup.light.color; }, set(v) { this.setup.light.color = v; } },
+});
+
+// Switch to another model (on connect, or from the model drop-down).
+function setProfile(pid) {
+  state.pid = pid;
+  PROFILE = PROFILES[pid];
+  CONTROLS = controlsFor(PROFILE);
+  if (!state.setups[pid]) state.setups[pid] = newSetup(PROFILE);
+  state.layer = 1;
+  state.selected = CONTROLS[0].id;
+}
+
 let device = null;     // set on connect: { hid, reportId, size }
 let recording = null;  // the step currently waiting for a key press from "Record"
 
-// Trim any key action to MAX_STEPS (older saved setups may hold more than the pad can store).
-function clampSteps(actions) {
-  for (const id of Object.keys(actions)) {
-    if (actions[id].t === 'key') actions[id].steps = actions[id].steps.slice(0, MAX_STEPS);
-  }
-  return actions;
+// Setups saved by the first version of this page used different control names.
+const OLD_IDS = { k1:'b1', k2:'b2', k3:'b3', kl:'k1l', kp:'k1p', kr:'k1r' };
+function fromV1(data) {
+  const setup = newSetup(PROFILES[0x8890]);
+  for (const [oldId, newId] of Object.entries(OLD_IDS)) if (data.actions[oldId]) setup.layers[1][newId] = data.actions[oldId];
+  setup.light.mode = data.light ?? setup.light.mode;
+  return clampSetup(setup, PROFILES[0x8890]);
 }
 
-// Restore the last saved setup, if any (private to this browser).
+// Restore the last saved setups, if any (private to this browser).
 try {
   const saved = JSON.parse(localStorage.getItem('macropad-studio'));
-  if (saved && saved.actions) {
-    state.actions = clampSteps(saved.actions);
-    state.light = saved.light ?? state.light;
+  if (saved && saved.setups) {
+    for (const pid of Object.keys(saved.setups)) {
+      if (PROFILES[pid]) state.setups[pid] = clampSetup(saved.setups[pid], PROFILES[pid]);
+    }
+    if (PROFILES[saved.pid]) setProfile(+saved.pid);
+  } else if (saved && saved.actions) {
+    state.setups[0x8890] = fromV1(saved);
   }
 } catch (e) { /* no saved setup, or storage unavailable: keep defaults */ }
 
 function saveLocal() {
   try {
-    localStorage.setItem('macropad-studio',
-      JSON.stringify({ actions:state.actions, light:state.light }));
+    localStorage.setItem('macropad-studio', JSON.stringify({ pid:state.pid, setups:state.setups }));
   } catch (e) { /* storage unavailable: setup just won't persist */ }
 }
 
@@ -346,10 +418,40 @@ function packet(bytes) {
   return p;
 }
 
-// reportId: 0 = pad uses plain reports; 2 or 3 = pad requires a layer-select first.
-function buildPackets(controlNumber, action, reportId) {
+// Media actions need two bytes whose meaning depends on the report ID:
+// ID 3 = standard 16-bit consumer usage code, ID 0 / 2 = older fixed byte pairs.
+function mediaBytes(a, reportId) {
+  if (reportId === 3) {
+    const usage = a.custom || MEDIA[a.k].v3;
+    return [usage & 255, usage >> 8];
+  }
+  return MEDIA[a.k][reportId === 2 ? 'v2' : 'v0'];
+}
+
+// Pick the right builder for the connected model. "layer" is 1-based.
+function buildPackets(controlNumber, action, reportId, layer) {
+  return PROFILE.protocol === 'legacy'
+    ? buildLegacy(controlNumber, action, reportId)
+    : buildExtended(controlNumber, action, reportId, layer);
+}
+
+function buildLightPackets(light, reportId, layer) {
+  if (PROFILE.protocol === 'extended') {
+    return [extendedPacket(0xB0, layer, 8, 0, [layer, light.mode | light.color])];
+  }
+  // Legacy: 0xB0 = light command, byte 1 = 8 (+ layer nibble), byte 2 = mode.
+  const out = [];
+  if (reportId) out.push(packet([0xA1, 1]));
+  out.push(packet([0xB0, (reportId ? 16 : 0) | 8, light.mode]));
+  out.push(packet([0xAA, 0xA1]));                        // save light setting
+  return out;
+}
+
+// ---- Legacy protocol (small older pads such as 1189:8890) ----
+// reportId: 0 = plain reports; 2 or 3 = the pad wants a layer-select first.
+function buildLegacy(controlNumber, action, reportId) {
   const LAYER = 1;
-  const type = t => t | (reportId ? LAYER << 4 : 0);   // action type 1=keys 2=media 3=mouse
+  const type = t => t | (reportId ? LAYER << 4 : 0);    // action type 1=keys 2=media 3=mouse
   const out = [];
 
   if (reportId) out.push(packet([0xA1, LAYER]));        // select layer 1
@@ -360,17 +462,10 @@ function buildPackets(controlNumber, action, reportId) {
     for (let i = 0; i <= steps.length; i++) {
       const s = steps[i ? i - 1 : 0];
       const modifiers = s.m | (s.c & SHIFT_FLAG ? 2 : 0);   // symbol entries add Shift
-      const usage = s.c & 255;
-      out.push(packet([controlNumber, type(1), steps.length, i, modifiers, i ? usage : 0]));
+      out.push(packet([controlNumber, type(1), steps.length, i, modifiers, i ? s.c & 255 : 0]));
     }
   } else if (action.t === 'media') {
-    let b1, b2;
-    if (reportId === 3) {                                // 16-bit consumer usage, little-endian
-      const usage = action.custom || MEDIA[action.k].v3;
-      b1 = usage & 255; b2 = usage >> 8;
-    } else {
-      [b1, b2] = MEDIA[action.k][reportId === 2 ? 'v2' : 'v0'];
-    }
+    const [b1, b2] = mediaBytes(action, reportId);
     out.push(packet([controlNumber, type(2), b1, b2]));
   } else {
     const m = MOUSE[action.b];
@@ -382,13 +477,30 @@ function buildPackets(controlNumber, action, reportId) {
   return out;
 }
 
-// Light packet: 0xB0 = light command, byte 1 = 8 (+ layer nibble), byte 2 = mode.
-function buildLightPackets(mode, reportId) {
-  const out = [];
-  if (reportId) out.push(packet([0xA1, 1]));
-  out.push(packet([0xB0, (reportId ? 16 : 0) | 8, mode]));
-  out.push(packet([0xAA, 0xA1]));                        // save light setting
-  return out;
+// ---- Extended protocol (newer models, EXPERIMENTAL: not tested on hardware) ----
+// One 64-byte packet per control:
+//   [0]=0xFE  [1]=control  [2]=layer  [3]=action type  [4..5]=delay ms (little-endian)
+//   [6..8]=0  [9]=number of 2-byte pairs used  [10..]=data
+function extendedPacket(control, layer, type, delay, data) {
+  const p = packet([0xFE, control, layer, type, delay & 255, delay >> 8]);
+  data.forEach((v, i) => { p[10 + i] = v; });
+  const last = data.reduce((idx, v, i) => v ? i : idx, -1);   // index of the last non-zero data byte
+  p[9] = last < 0 ? 0 : (last >> 1) + 1;
+  return p;
+}
+
+function buildExtended(controlNumber, a, reportId, layer) {
+  if (a.t === 'key') {
+    const data = [];
+    a.steps.forEach(s => data.push(s.m | (s.c & SHIFT_FLAG ? 2 : 0), s.c & 255));   // [modifier, key] pairs
+    return [extendedPacket(controlNumber, layer, 1, a.delay || 0, data)];
+  }
+  if (a.t === 'media') {
+    const [b1, b2] = mediaBytes(a, reportId);
+    return [extendedPacket(controlNumber, layer, 2, 0, [0, b1, b2, 0])];
+  }
+  const m = MOUSE[a.b];
+  return [extendedPacket(controlNumber, layer, 3, 0, [m.buttons, 0, 0, m.wheel, a.m || 0, 0])];
 }
 
 // Send packets one after another, pausing briefly so the pad can keep up.
@@ -410,11 +522,11 @@ async function run(action, successMsg) {
   catch (e) { setStatus(e.message, false); log('! ' + e.message); }
 }
 
-const writeControl = id => {
+const writeControl = (id, layer = state.layer) => {
   const c = CONTROLS.find(x => x.id === id);
-  return transmit(buildPackets(c.n, state.actions[id], device && device.reportId));
+  return transmit(buildPackets(c.n, state.setup.layers[layer][id], device && device.reportId, layer));
 };
-const writeLight = () => transmit(buildLightPackets(state.light, device && device.reportId));
+const writeLight = () => transmit(buildLightPackets(state.setup.light, device && device.reportId, state.layer));
 
 /* =====================================================================
    Connecting to the pad (WebHID)
@@ -429,7 +541,8 @@ async function connect() {
   // Ask the user to pick the pad. Chrome lists each USB interface separately.
   let granted = [];
   try {
-    granted = await navigator.hid.requestDevice({ filters:[{ vendorId:0x1189, productId:0x8890 }] });
+    granted = await navigator.hid.requestDevice({
+      filters: Object.keys(PROFILES).map(pid => ({ vendorId:VENDOR_ID, productId:+pid })) });
   } catch (e) {
     log('! ' + e.message);
     $('#warning').innerHTML = '<div class="warn">Chrome refused the request: ' + e.message +
@@ -438,7 +551,7 @@ async function connect() {
   }
   // Include interfaces the user granted earlier.
   for (const d of await navigator.hid.getDevices()) {
-    if (d.vendorId === 0x1189 && d.productId === 0x8890 && !granted.includes(d)) granted.push(d);
+    if (d.vendorId === VENDOR_ID && PROFILES[d.productId] && !granted.includes(d)) granted.push(d);
   }
 
   // Find the interface that accepts output reports: that is the configuration channel.
@@ -470,9 +583,15 @@ async function connect() {
   const bits = (report.items || []).reduce((sum, it) => sum + it.reportSize * it.reportCount, 0);
   const size = Math.ceil(bits / 8) || 64;
 
+  setProfile(found.hid.productId);                       // switch the page to the detected model
   device = { hid:found.hid, reportId, size };
-  log(`using output report id ${reportId}, ${size} bytes`);
-  setStatus('Connected (report ' + reportId + ')', true);
+  log(`model: ${PROFILE.name} (${hex(found.hid.productId)}), output report id ${reportId}, ${size} bytes`);
+  setStatus('Connected: ' + PROFILE.name, true);
+  if (!PROFILE.tested) {
+    $('#warning').innerHTML = '<div class="warn"><b>Experimental model.</b> Support for this pad is based ' +
+      'on analysis only and has not been tested on real hardware. Try one control first, and please report ' +
+      'what happens (include the Connection log).</div>';
+  }
   drawAll();
 }
 
@@ -491,8 +610,21 @@ function controlButton(c) {
 }
 
 function drawPad() {
-  $('#caps').innerHTML = CONTROLS.slice(0, 3).map(controlButton).join('');
-  $('#knobBtns').innerHTML = CONTROLS.slice(3).map(controlButton).join('');
+  // Keys go in a grid; each knob gets its own dial with left / press / right buttons.
+  const caps = $('#caps');
+  caps.style.gridTemplateColumns = `repeat(${PROFILE.cols}, 1fr)`;
+  caps.innerHTML = CONTROLS.filter(c => c.id[0] === 'b').map(controlButton).join('');
+  $('#knobs').innerHTML = Array.from({ length:PROFILE.knobs }, (_, i) =>
+    `<div class="knob"><div class="dial" aria-hidden="true"></div><div class="kb">` +
+    CONTROLS.filter(c => c.id.startsWith('k' + (i + 1))).map(controlButton).join('') + '</div></div>').join('');
+}
+
+// Layer tabs, shown only for models with more than one layer.
+function drawLayers() {
+  const box = $('#layers');
+  box.hidden = PROFILE.layers < 2;
+  box.innerHTML = Array.from({ length:PROFILE.layers }, (_, i) =>
+    `<button data-layer="${i + 1}" class="${state.layer === i + 1 ? 'on' : ''}">Layer ${i + 1}</button>`).join('');
 }
 
 // One editable row of a macro: modifier chips, key list, Record and Remove buttons.
@@ -511,7 +643,7 @@ function stepRowHtml(step, index) {
 function drawEditor() {
   const control = CONTROLS.find(c => c.id === state.selected);
   const a = state.actions[control.id];
-  const atLimit = a.t === 'key' && a.steps.length >= MAX_STEPS;
+  const atLimit = a.t === 'key' && a.steps.length >= PROFILE.maxSteps;
   const editor = $('#editor');
 
   // Tabs for choosing the action type.
@@ -525,9 +657,11 @@ function drawEditor() {
              <button data-pause ${atLimit ? 'disabled' : ''}>Add pause</button></div>
              <div class="row"><input type="text" id="textIn" size="26" placeholder="Text to type when pressed">
              <button data-text>Type this text</button></div>
-             <p class="hint">Each step types one character or key. The pad can hold a maximum of 5 steps per
-             control, so typed text is limited to 5 characters. A pause is a blank step; this pad has no
-             delay setting, so its length can't be changed.</p>`;
+             ${PROFILE.delay ? `<div class="row"><label>Delay (ms)
+             <input type="number" id="delay" min="0" max="6000" value="${a.delay || 0}" style="width:90px"></label></div>` : ''}
+             <p class="hint">Each step types one character or key. This model holds a maximum of ${PROFILE.maxSteps}
+             steps per control, so typed text is limited to ${PROFILE.maxSteps} characters. A pause is a blank step.
+             ${PROFILE.delay ? 'Use the delay box for a timed gap.' : "This pad has no delay setting, so a pause's length can't be changed."}</p>`;
   } else if (a.t === 'media') {
     html += `<div class="row"><select data-media>` +
       Object.entries(MEDIA).map(([k, v]) =>
@@ -563,11 +697,21 @@ function drawEditor() {
 }
 
 function drawLight() {
-  $('#leds').innerHTML = LIGHT_MODES.map((name, mode) =>
-    `<button data-light="${mode}" class="${state.light === mode ? 'on' : ''}">${name}</button>`).join('');
+  $('#leds').innerHTML = Array.from({ length:PROFILE.lightModes }, (_, mode) =>
+    `<button data-light="${mode}" class="${state.light === mode ? 'on' : ''}">${LIGHT_NAMES[mode] || 'Mode ' + mode}</button>`).join('');
+  $('#colourRow').hidden = !PROFILE.colour;
+  $('#colour').innerHTML = LIGHT_COLOURS.map(([name, value]) =>
+    `<option value="${value}" ${state.color === value ? 'selected' : ''}>${name}</option>`).join('');
+  $('#lightHint').textContent = PROFILE.colour
+    ? 'Pick a mode and a colour. Only modes 0 to 2 are documented (off, light a key while pressed, fast glow); what the others do depends on the model.'
+    : 'Three modes are available: off, light a key while it is pressed, and a fast glow across the keys. The lights only work while the pad is connected over USB. Colour cannot be changed on this model.';
 }
 
-function drawAll() { drawPad(); drawEditor(); drawLight(); }
+function drawAll() {
+  $('#model').value = state.pid;
+  $('#model').disabled = !!device;                       // the model is fixed while a pad is connected
+  drawLayers(); drawPad(); drawEditor(); drawLight();
+}
 
 /* =====================================================================
    Events
@@ -580,7 +724,7 @@ function selectControl(e) {
   if (btn) { state.selected = btn.dataset.id; drawAll(); }
 }
 $('#caps').onclick = selectControl;
-$('#knobBtns').onclick = selectControl;
+$('#knobs').onclick = selectControl;
 
 // Clicks inside the editor (tabs, chips, add/remove, text, write).
 $('#editor').onclick = e => {
@@ -619,7 +763,7 @@ $('#editor').onclick = e => {
   drawAll();
 };
 
-// Turn typed text into steps (one per character), limited to MAX_STEPS.
+// Turn typed text into steps (one per character), limited to PROFILE.maxSteps.
 function fillStepsFromText(action, text) {
   const steps = [];
   let skipped = 0;
@@ -627,10 +771,10 @@ function fillStepsFromText(action, text) {
     const step = CHAR_TO_STEP[ch];
     if (step) steps.push({ m:step.m, c:step.c }); else skipped++;
   }
-  if (steps.length) action.steps = steps.slice(0, MAX_STEPS);
+  if (steps.length) action.steps = steps.slice(0, PROFILE.maxSteps);
 
-  if (steps.length > MAX_STEPS) {
-    setStatus(`Only the first ${MAX_STEPS} of ${steps.length} characters fit`, false);
+  if (steps.length > PROFILE.maxSteps) {
+    setStatus(`Only the first ${PROFILE.maxSteps} of ${steps.length} characters fit`, false);
   } else if (skipped) {
     setStatus(`${skipped} character(s) have no key and were skipped`, false);
   } else {
@@ -657,6 +801,8 @@ $('#editor').onchange = e => {
     a.k = t.value; delete a.custom;
   } else if ('mouse' in t.dataset) {
     a.b = t.value;
+  } else if (t.id === 'delay') {
+    a.delay = Math.min(6000, Math.max(0, +t.value || 0));
   } else if (t.id === 'customCode') {
     const code = parseInt(t.value, 16);
     if (code > 0 && code < 65536) a.custom = code; else delete a.custom;
@@ -691,6 +837,14 @@ $('#leds').onclick = e => {
   run(writeLight, 'Light sent');
 };
 
+// Model drop-down (offline editing), layer tabs and colour.
+$('#model').onchange = e => { setProfile(+e.target.value); saveLocal(); drawAll(); };
+$('#layers').onclick = e => {
+  const btn = e.target.closest('[data-layer]');
+  if (btn) { state.layer = +btn.dataset.layer; drawAll(); }
+};
+$('#colour').onchange = e => { state.color = +e.target.value; saveLocal(); run(writeLight, 'Light sent'); };
+
 // Re-send the selected light mode to the pad on demand.
 $('#writeLight').onclick = () => run(writeLight, 'Light sent');
 
@@ -701,7 +855,7 @@ $('#writeAll').onclick = () => run(async () => {
 
 // Save / load the whole setup as a file so it can be backed up or moved to another computer.
 $('#exportBtn').onclick = () => {
-  const blob = new Blob([JSON.stringify({ v:1, actions:state.actions, light:state.light }, null, 1)],
+  const blob = new Blob([JSON.stringify({ v:2, pid:state.pid, setup:state.setup }, null, 1)],
                         { type:'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -712,14 +866,19 @@ $('#importBtn').onclick = () => $('#fileIn').click();
 $('#fileIn').onchange = async e => {
   try {
     const data = JSON.parse(await e.target.files[0].text());
-    if (!data.actions) throw new Error('not a setup file');
-    state.actions = data.actions;
-    state.light = data.light ?? state.light;
-    state.actions = clampSteps(state.actions);
+    // New files carry their model; files from the first version are for the 3-key pad.
+    const pid = data.v === 2 ? +data.pid : 0x8890;
+    if (!PROFILES[pid] || !(data.setup || data.actions)) throw new Error('not a setup file');
+    if (device && device.hid.productId !== pid) throw new Error('That setup is for a different model');
+    setProfile(pid);
+    state.setups[pid] = data.setup ? clampSetup(data.setup, PROFILES[pid]) : fromV1(data);
     saveLocal(); drawAll(); setStatus('Setup loaded', true);
-  } catch (err) { setStatus('That file is not a setup file', false); }
+  } catch (err) { setStatus(err.message === 'not a setup file' ? 'That file is not a setup file' : err.message, false); }
 };
 
+// Fill the model drop-down, then draw.
+$('#model').innerHTML = Object.entries(PROFILES).map(([pid, p]) =>
+  `<option value="${pid}">${p.name}${p.tested ? '' : ' (experimental)'}</option>`).join('');
 drawAll();
 </script>
 </body>
