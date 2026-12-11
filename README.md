@@ -49,7 +49,11 @@ This tool is for pads that identify as USB **vendor `1189`, product `8890`**. To
 | macOS | System Information, USB |
 | Linux | `lsusb` |
 
-The pad shown above reports itself as a composite device with four HID interfaces (keyboard, a configuration interface, media keys and mouse). Pads with other product IDs (such as `8840` or `8842`) use a different protocol and are **not** supported yet.
+The pad shown above reports itself as a composite device with four HID interfaces (keyboard, a configuration interface, media keys and mouse).
+
+Pads with other product IDs (such as `8840` or `8842`) may use a different protocol and are **not** supported.
+
+If you would like to test compatibility of other IDs please ensure to update the vendor and device ID in `index.html`, there are several places this will need to be updated. If your device works please submit an issue or pull request.
 
 ## How it works
 
